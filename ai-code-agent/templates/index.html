@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AI Code Agent — GitHub Auto-Fix PR System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0a0f1e;
+      --surface:   #111827;
+      --surface2:  #1a2235;
+      --border:    #1e2d45;
+      --accent:    #6366f1;
+      --accent2:   #8b5cf6;
+      --green:     #10b981;
+      --red:       #ef4444;
+      --yellow:    #f59e0b;
+      --text:      #e2e8f0;
+      --muted:     #64748b;
+      --glow:      rgba(99,102,241,0.25);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Background mesh ── */
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background:
+        radial-gradient(ellipse 80% 50% at 20% -10%, rgba(99,102,241,0.15) 0%, transparent 60%),
+        radial-gradient(ellipse 60% 40% at 80% 110%, rgba(139,92,246,0.12) 0%, transparent 60%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .wrap { position: relative; z-index: 1; max-width: 960px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+
+    /* ── Header ── */
+    header { text-align: center; margin-bottom: 3rem; }
+    .logo {
+      display: inline-flex; align-items: center; gap: .6rem;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+      font-size: 2.4rem; font-weight: 700; letter-spacing: -1px;
+    }
+    .logo-icon { font-size: 2.2rem; -webkit-text-fill-color: initial; }
+    header p {
+      margin-top: .5rem; color: var(--muted); font-size: .95rem;
+    }
+
+    /* ── Card ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 2rem;
+      margin-bottom: 1.5rem;
+      transition: box-shadow .3s;
+    }
+    .card:hover { box-shadow: 0 0 0 1px var(--border), 0 8px 32px rgba(0,0,0,.4); }
+    .card-title {
+      font-size: .75rem; font-weight: 600; text-transform: uppercase;
+      letter-spacing: .1em; color: var(--accent); margin-bottom: 1.2rem;
+    }
+
+    /* ── Form ── */
+    .field { margin-bottom: 1.2rem; }
+    label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: .4rem; font-weight: 500; }
+    input[type=text], textarea {
+      width: 100%;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-family: 'Inter', sans-serif;
+      font-size: .95rem;
+      padding: .75rem 1rem;
+      outline: none;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    input[type=text]:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--glow);
+    }
+    textarea { resize: vertical; min-height: 80px; }
+
+    .options { display: flex; gap: 1.5rem; flex-wrap: wrap; }
+    .toggle { display: flex; align-items: center; gap: .5rem; cursor: pointer; }
+    .toggle input { display: none; }
+    .toggle-track {
+      width: 40px; height: 22px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 99px;
+      position: relative;
+      transition: background .2s;
+    }
+    .toggle-track::after {
+      content: '';
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: var(--muted);
+      position: absolute;
+      top: 2px; left: 2px;
+      transition: transform .2s, background .2s;
+    }
+    .toggle input:checked + .toggle-track { background: var(--accent); border-color: var(--accent); }
+    .toggle input:checked + .toggle-track::after { transform: translateX(18px); background: #fff; }
+    .toggle span { font-size: .85rem; color: var(--muted); }
+
+    /* ── Button ── */
+    .btn {
+      display: inline-flex; align-items: center; gap: .5rem;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      color: #fff; border: none; border-radius: 10px;
+      font-family: 'Inter', sans-serif;
+      font-size: .95rem; font-weight: 600;
+      padding: .8rem 2rem; cursor: pointer;
+      transition: opacity .2s, transform .15s, box-shadow .2s;
+      width: 100%; justify-content: center; margin-top: .5rem;
+    }
+    .btn:hover:not(:disabled) { opacity: .9; transform: translateY(-1px); box-shadow: 0 8px 24px var(--glow); }
+    .btn:active { transform: translateY(0); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn .spin { display: none; animation: spin .7s linear infinite; }
+    .btn.loading .spin { display: inline-block; }
+    .btn.loading .btn-text { display: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Pipeline phases ── */
+    .phases {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+      gap: .75rem;
+    }
+    .phase-item {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: .7rem .8rem;
+      font-size: .78rem;
+      color: var(--muted);
+      display: flex; align-items: center; gap: .4rem;
+      transition: all .3s;
+    }
+    .phase-item .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--muted); flex-shrink: 0;
+      transition: background .3s;
+    }
+    .phase-item.active {
+      border-color: var(--accent);
+      color: var(--text);
+      box-shadow: 0 0 0 1px var(--accent), 0 0 12px var(--glow);
+    }
+    .phase-item.active .dot { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+    .phase-item.done { border-color: var(--green); color: var(--green); }
+    .phase-item.done .dot { background: var(--green); }
+
+    /* ── Log viewer ── */
+    #log-box {
+      background: #050a12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: .78rem;
+      color: #94a3b8;
+      padding: 1rem;
+      height: 300px;
+      overflow-y: auto;
+      line-height: 1.6;
+      display: none;
+    }
+    #log-box .log-line { white-space: pre-wrap; word-break: break-word; }
+    #log-box .log-line.err { color: #f87171; }
+    #log-box .log-line.ok  { color: #34d399; }
+    #log-box .log-line.info { color: #60a5fa; }
+
+    /* Scrollbar */
+    #log-box::-webkit-scrollbar { width: 6px; }
+    #log-box::-webkit-scrollbar-track { background: transparent; }
+    #log-box::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    /* ── Result banner ── */
+    #result { display: none; }
+    .result-banner {
+      border-radius: 12px;
+      padding: 1.2rem 1.5rem;
+      display: flex; align-items: center; gap: 1rem;
+      font-weight: 600;
+    }
+    .result-banner.success {
+      background: rgba(16,185,129,.12);
+      border: 1px solid rgba(16,185,129,.4);
+      color: var(--green);
+    }
+    .result-banner.failure {
+      background: rgba(239,68,68,.1);
+      border: 1px solid rgba(239,68,68,.35);
+      color: var(--red);
+    }
+    .result-banner .icon { font-size: 1.6rem; }
+    .result-banner .msg { flex: 1; }
+    .result-banner .msg small { display: block; font-weight: 400; color: var(--muted); margin-top: .2rem; font-size: .82rem; }
+    .pr-link {
+      display: inline-flex; align-items: center; gap: .4rem;
+      background: rgba(99,102,241,.2);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      border-radius: 8px;
+      padding: .4rem .9rem;
+      text-decoration: none;
+      font-size: .85rem;
+      font-weight: 600;
+      transition: background .2s;
+      white-space: nowrap;
+    }
+    .pr-link:hover { background: rgba(99,102,241,.35); }
+
+    /* ── Status bar ── */
+    #status-bar {
+      display: none;
+      align-items: center; gap: .6rem;
+      color: var(--muted);
+      font-size: .82rem;
+      margin-bottom: .75rem;
+    }
+    #status-bar .pulse {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent);
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: .4; transform: scale(.7); }
+    }
+
+    /* ── Advanced panel ── */
+    .advanced-toggle {
+      background: none; border: none; color: var(--muted); font-size: .8rem;
+      cursor: pointer; padding: 0; display: flex; align-items: center; gap: .4rem;
+      font-family: 'Inter', sans-serif;
+      transition: color .2s;
+    }
+    .advanced-toggle:hover { color: var(--text); }
+    .advanced-toggle .arrow { transition: transform .25s; display: inline-block; }
+    .advanced-toggle.open .arrow { transform: rotate(90deg); }
+    #advanced-panel {
+      display: none;
+      margin-top: 1rem;
+      padding: 1rem;
+      background: var(--surface2);
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+    }
+    #advanced-panel .hint {
+      font-size: .75rem; color: var(--muted); margin-top: .4rem;
+    }
+    #advanced-panel .hint a { color: var(--accent); text-decoration: none; }
+
+    /* ── Optimized task panel ── */
+    #optimized-card {
+      display: none;
+      border-color: rgba(99,102,241,.4);
+      background: rgba(99,102,241,.05);
+    }
+    #optimized-card .opt-task {
+      font-size: .9rem; font-weight: 500; color: var(--text);
+      background: var(--surface2); border-radius: 8px;
+      padding: .75rem 1rem; margin-bottom: .75rem;
+      border: 1px solid var(--border);
+      font-family: 'JetBrains Mono', monospace;
+      white-space: pre-wrap;
+    }
+    .opt-meta { display: flex; gap: .75rem; flex-wrap: wrap; }
+    .opt-badge {
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 6px; padding: .35rem .75rem; font-size: .75rem;
+      color: var(--muted);
+    }
+    .opt-badge strong { color: var(--text); }
+    .opt-list {
+      margin: .5rem 0 0 0; padding: 0;
+      list-style: none; display: flex; flex-wrap: wrap; gap: .4rem;
+    }
+    .opt-list li {
+      background: rgba(99,102,241,.15); border: 1px solid rgba(99,102,241,.3);
+      color: var(--accent); border-radius: 5px; font-size: .72rem;
+      padding: .2rem .55rem;
+    }
+
+    /* ── Responsive ── */
+    @media (max-width: 600px) {
+      .logo { font-size: 1.7rem; }
+      .phases { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Header -->
+  <header>
+    <div class="logo"><span class="logo-icon">🤖</span> AI Code Agent</div>
+    <p>GitHub Auto-Fix PR System &nbsp;·&nbsp; NVIDIA NIM + Groq + GitHub</p>
+  </header>
+
+  <!-- Input Card -->
+  <div class="card">
+    <div class="card-title">🚀 Run Pipeline</div>
+
+    <div class="field">
+      <label for="repo-url">GitHub Repository URL</label>
+      <input
+        type="text" id="repo-url"
+        placeholder="https://github.com/username/repository"
+        autocomplete="off"
+      />
+    </div>
+
+    <div class="field">
+      <label for="task-desc">Task / Changes Required</label>
+      <textarea
+        id="task-desc"
+        placeholder="Describe what changes you want the AI to make...&#10;Example: Add a /health endpoint that returns {status: ok, timestamp: ...}"
+      ></textarea>
+    </div>
+
+    <div class="field">
+      <div class="options">
+        <label class="toggle" title="Don't push code or create a PR — safe for testing">
+          <input type="checkbox" id="dry-run" />
+          <span class="toggle-track"></span>
+          <span>Dry Run (no PR)</span>
+        </label>
+        <label class="toggle" title="Skip running tests — faster but less safe">
+          <input type="checkbox" id="no-tests" />
+          <span class="toggle-track"></span>
+          <span>Skip Tests</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Advanced / OpenRouter -->
+    <div class="field">
+      <button type="button" class="advanced-toggle" id="adv-toggle" onclick="toggleAdvanced()">
+        <span class="arrow">▶</span> Advanced Options (Prompt Optimizer)
+      </button>
+      <div id="advanced-panel">
+        <label for="openrouter-key">⚡ OpenRouter API Key
+          <span style="font-weight:400;color:var(--muted)"> (optional — enables Prompt Optimizer)</span>
+        </label>
+        <input
+          type="password"
+          id="openrouter-key"
+          placeholder="sk-or-v1-…"
+          autocomplete="off"
+        />
+        <p class="hint">
+          Free keys at <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>.
+          Model: <code>qwen/qwen-2.5-72b-instruct:free</code> → fallback: <code>deepseek/deepseek-chat</code>.
+          When set, your raw task is compressed &amp; structured before reaching the Planner.
+        </p>
+      </div>
+    </div>
+
+    <button class="btn" id="run-btn" onclick="runPipeline()">
+      <span class="spin">⟳</span>
+      <span class="btn-text">▶ &nbsp;Run AI Agent</span>
+    </button>
+  </div>
+
+  <!-- Pipeline Phases Card -->
+  <div class="card" id="phases-card" style="display:none">
+    <div class="card-title">📊 Pipeline Phases</div>
+    <div class="phases" id="phases-grid">
+      <div class="phase-item" data-phase="optimize"> <div class="dot"></div>⚡ Optimizer</div>
+      <div class="phase-item" data-phase="intake">    <div class="dot"></div>📥 Intake</div>
+      <div class="phase-item" data-phase="index">     <div class="dot"></div>📂 Indexing</div>
+      <div class="phase-item" data-phase="memory">    <div class="dot"></div>🧠 Memory</div>
+      <div class="phase-item" data-phase="plan">      <div class="dot"></div>📋 Planning</div>
+      <div class="phase-item" data-phase="code">      <div class="dot"></div>💻 Coding</div>
+      <div class="phase-item" data-phase="syntax">    <div class="dot"></div>✅ Syntax</div>
+      <div class="phase-item" data-phase="test">      <div class="dot"></div>🧪 Tests</div>
+      <div class="phase-item" data-phase="security">  <div class="dot"></div>🔒 Security</div>
+      <div class="phase-item" data-phase="review">    <div class="dot"></div>🔍 Review</div>
+      <div class="phase-item" data-phase="memsave">   <div class="dot"></div>💾 Memory Save</div>
+      <div class="phase-item" data-phase="pr">        <div class="dot"></div>🔗 PR Creation</div>
+    </div>
+  </div>
+
+  <!-- Optimized Task Panel (shown after Phase 0 completes) -->
+  <div class="card" id="optimized-card">
+    <div class="card-title">⚡ Optimized Task</div>
+    <div id="opt-task-text" class="opt-task"></div>
+    <div class="opt-meta" id="opt-meta"></div>
+    <div id="opt-files-section" style="margin-top:.75rem;display:none">
+      <div style="font-size:.75rem;color:var(--muted);margin-bottom:.35rem">Relevant Files</div>
+      <ul class="opt-list" id="opt-files"></ul>
+    </div>
+    <div id="opt-strategy-section" style="margin-top:.75rem;display:none">
+      <div style="font-size:.75rem;color:var(--muted);margin-bottom:.35rem">Execution Strategy</div>
+      <ul class="opt-list" id="opt-strategy"></ul>
+    </div>
+  </div>
+
+  <!-- Logs Card -->
+  <div class="card" id="logs-card" style="display:none">
+    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">
+      <span>📄 Live Logs</span>
+      <div id="status-bar">
+        <div class="pulse"></div>
+        <span id="status-text">Running...</span>
+      </div>
+    </div>
+    <div id="log-box"></div>
+  </div>
+
+  <!-- Result Card -->
+  <div class="card" id="result">
+    <div class="card-title">🎯 Result</div>
+    <div id="result-banner"></div>
+  </div>
+
+</div>
+
+<script>
+const PHASE_MAP = {
+  "PROMPT OPTIMIZER": "optimize",
+  "INTAKE":       "intake",
+  "INDEXER":      "index",
+  "INDEX":        "index",
+  "MEMORY LOOK":  "memory",
+  "PLANNER":      "plan",
+  "CODING":       "code",
+  "CODER":        "code",
+  "SYNTAX":       "syntax",
+  "TEST":         "test",
+  "SECURITY":     "security",
+  "REVIEWER":     "review",
+  "REVIEW":       "review",
+  "MEMORY SAVE":  "memsave",
+  "PR AGENT":     "pr",
+  "PULL REQUEST": "pr",
+};
+
+let currentPhase = null;
+let donePhases = new Set();
+
+function setPhase(label) {
+  // Match label to a phase key
+  const upper = label.toUpperCase();
+  for (const [kw, phaseKey] of Object.entries(PHASE_MAP)) {
+    if (upper.includes(kw)) {
+      if (currentPhase && currentPhase !== phaseKey) {
+        const prev = document.querySelector(`[data-phase="${currentPhase}"]`);
+        if (prev) { prev.classList.remove("active"); prev.classList.add("done"); }
+        donePhases.add(currentPhase);
+      }
+      currentPhase = phaseKey;
+      const el = document.querySelector(`[data-phase="${phaseKey}"]`);
+      if (el && !donePhases.has(phaseKey)) {
+        el.classList.add("active");
+      }
+      break;
+    }
+  }
+}
+
+function addLog(line) {
+  const box = document.getElementById("log-box");
+  const div = document.createElement("div");
+  div.className = "log-line";
+
+  const lower = line.toLowerCase();
+  if (lower.includes("error") || lower.includes("fail") || lower.includes("❌"))
+    div.classList.add("err");
+  else if (lower.includes("pass") || lower.includes("✅") || lower.includes("complete") || lower.includes("done"))
+    div.classList.add("ok");
+  else if (lower.includes("phase") || lower.includes("===") || lower.includes("▶"))
+    div.classList.add("info");
+
+  div.textContent = line;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function runPipeline() {
+  const repo    = document.getElementById("repo-url").value.trim();
+  const task    = document.getElementById("task-desc").value.trim();
+  const dryRun  = document.getElementById("dry-run").checked;
+  const noTests = document.getElementById("no-tests").checked;
+  const orKey   = document.getElementById("openrouter-key").value.trim();
+
+  if (!repo) { alert("Please enter a GitHub repository URL."); return; }
+  if (!task) { alert("Please describe the task / changes required."); return; }
+
+  // Reset UI
+  const btn = document.getElementById("run-btn");
+  btn.disabled = true; btn.classList.add("loading");
+
+  document.getElementById("phases-card").style.display   = "block";
+  document.getElementById("logs-card").style.display     = "block";
+  document.getElementById("result").style.display        = "none";
+  document.getElementById("optimized-card").style.display = "none";
+  document.getElementById("status-bar").style.display    = "flex";
+  document.getElementById("log-box").style.display       = "block";
+  document.getElementById("log-box").innerHTML           = "";
+
+  currentPhase = null; donePhases = new Set();
+  document.querySelectorAll(".phase-item").forEach(el => {
+    el.classList.remove("active", "done");
+  });
+
+  // Start job
+  const res  = await fetch("/api/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ repo, task, dry_run: dryRun, no_tests: noTests, openrouter_api_key: orKey }),
+  });
+  const { job_id, error } = await res.json();
+
+  if (error) {
+    alert("Error: " + error);
+    btn.disabled = false; btn.classList.remove("loading");
+    return;
+  }
+
+  // Stream logs
+  const evtSrc = new EventSource(`/api/stream/${job_id}`);
+
+  evtSrc.onmessage = (e) => {
+    if (e.data === "__DONE__") { evtSrc.close(); return; }
+
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+
+    if (msg.event === "log") {
+      addLog(msg.data.line);
+      setPhase(msg.data.line);
+
+    } else if (msg.event === "optimized") {
+      // Phase 0 completed — render the Optimized Task panel
+      showOptimizedPanel(msg.data);
+
+    } else if (msg.event === "phase") {
+      setPhase(msg.data.label);
+      document.getElementById("status-text").textContent = msg.data.label;
+
+    } else if (msg.event === "status") {
+      addLog(msg.data.message);
+
+    } else if (msg.event === "done") {
+      // Mark all remaining phases done
+      if (msg.data.success) {
+        document.querySelectorAll(".phase-item").forEach(el => {
+          el.classList.remove("active");
+          el.classList.add("done");
+        });
+      }
+      document.getElementById("status-bar").style.display = "none";
+
+      // Show result
+      const d = document.getElementById("result");
+      d.style.display = "block";
+
+      const banner = document.getElementById("result-banner");
+      if (msg.data.success) {
+        let prBtn = "";
+        if (msg.data.pr_url) {
+          prBtn = `<a class="pr-link" href="${msg.data.pr_url}" target="_blank">🔗 View Pull Request</a>`;
+        }
+        banner.innerHTML = `
+          <div class="result-banner success">
+            <div class="icon">✅</div>
+            <div class="msg">
+              <div>Pipeline completed successfully!</div>
+              <small>${dryRun ? "Dry run — no PR was created." : (msg.data.pr_url ? "Pull Request created on GitHub." : "Check logs for PR details.")}</small>
+            </div>
+            ${prBtn}
+          </div>`;
+      } else {
+        banner.innerHTML = `
+          <div class="result-banner failure">
+            <div class="icon">❌</div>
+            <div class="msg">
+              <div>Pipeline failed</div>
+              <small>${msg.data.message || "Check logs for details."}</small>
+            </div>
+          </div>`;
+      }
+
+      btn.disabled = false; btn.classList.remove("loading");
+      d.scrollIntoView({ behavior: "smooth" });
+    }
+  };
+
+  evtSrc.onerror = () => {
+    evtSrc.close();
+    btn.disabled = false; btn.classList.remove("loading");
+    document.getElementById("status-bar").style.display = "none";
+  };
+}
+
+// Allow Ctrl+Enter to submit
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.key === "Enter") runPipeline();
+});
+
+// Toggle advanced panel
+function toggleAdvanced() {
+  const panel = document.getElementById("advanced-panel");
+  const btn   = document.getElementById("adv-toggle");
+  const open  = panel.style.display === "block";
+  panel.style.display = open ? "none" : "block";
+  btn.classList.toggle("open", !open);
+}
+
+// Render the Optimized Task panel from a parsed JSON result
+function showOptimizedPanel(data) {
+  const card = document.getElementById("optimized-card");
+  card.style.display = "block";
+
+  // Task text
+  document.getElementById("opt-task-text").textContent = data.optimized_task || "(no optimized task)";
+
+  // Meta badges
+  const meta = document.getElementById("opt-meta");
+  meta.innerHTML = [
+    data.constraints?.length  ? `<span class="opt-badge"><strong>${data.constraints.length}</strong> constraint${data.constraints.length !== 1 ? "s" : ""}</span>` : "",
+    data.relevant_files?.length ? `<span class="opt-badge"><strong>${data.relevant_files.length}</strong> relevant file${data.relevant_files.length !== 1 ? "s" : ""}</span>` : "",
+    data.execution_strategy?.length ? `<span class="opt-badge"><strong>${data.execution_strategy.length}</strong> strategy step${data.execution_strategy.length !== 1 ? "s" : ""}</span>` : "",
+  ].join("");
+
+  // Relevant files
+  const filesSection = document.getElementById("opt-files-section");
+  const filesList    = document.getElementById("opt-files");
+  if (data.relevant_files?.length) {
+    filesList.innerHTML = data.relevant_files.map(f => `<li>${f}</li>`).join("");
+    filesSection.style.display = "block";
+  } else {
+    filesSection.style.display = "none";
+  }
+
+  // Execution strategy
+  const stratSection = document.getElementById("opt-strategy-section");
+  const stratList    = document.getElementById("opt-strategy");
+  if (data.execution_strategy?.length) {
+    stratList.innerHTML = data.execution_strategy.map((s, i) => `<li>${i+1}. ${s}</li>`).join("");
+    stratSection.style.display = "block";
+  } else {
+    stratSection.style.display = "none";
+  }
+
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+You are an expert software debugger with deep knowledge of common failure patterns.
+
+ORIGINAL TASK:
+{feature_request}
+
+TEST OUTPUT (last 3000 chars):
+{test_output}
+
+FAILED TESTS:
+{failed_tests}
+
+CURRENT CODE (changed files):
+{changed_files}
+
+SYNTAX ERRORS:
+{syntax_errors}
+
+SECURITY ISSUES:
+{security_issues}
+
+ANALYSIS REQUIRED:
+For each file that needs a fix, provide:
+1. Root cause (what specifically is wrong)
+2. Exact fix instructions (line numbers if possible, what to change)
+
+Be SPECIFIC and ACTIONABLE. "Check the imports" is NOT acceptable.
+"Line 12: Change `from models import user` to `from models import User`" IS acceptable.
+
+Respond ONLY with valid JSON. Keys are file paths, values are fix instructions.
+Example:
+{{
+  "src/auth.py": "Line 23: Change bcrypt.check_password_hash(stored, provided) — arguments are reversed. Should be check_password_hash(stored_hash, provided_password). Also line 5: Add `from werkzeug.security import check_password_hash`.",
+  "src/models.py": "Add `password_hash = db.Column(db.String(255))` field to User class after line 15."
+}}
